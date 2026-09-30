@@ -2,12 +2,17 @@ import ast
 import json
 import os
 import math
+import datetime
+import random
+from evaluator import Evaluator
+from storage import Storage
 
 class Aether:
     def __init__(self):
         self.variables = {}
         self.types = {}
         self.history = []
+        self.evaluator = Evaluator(self.variables)
         # Safe functions allowed in expressions
         self.safe_functions = {
             'sqrt': math.sqrt,
@@ -35,6 +40,8 @@ class Aether:
         print(f"{'save <file>':<14} | Save memory to JSON")
         print(f"{'load <file>':<14} | Load memory from JSON")
         print(f"{'history':<14} | Show command history")
+        print(f"{'time':<14} | Show the time and date")
+        print(f"{'rand':<14} | Show a random integer")
         print(f"{'exit':<14} | Quit Aether")
         print("-" * 50)
         print("Syntax: x := sqrt(16) + 5")
@@ -72,6 +79,12 @@ class Aether:
                     continue
                 if lower == 'vars':
                     self.list_vars()
+                    continue
+                if lower == 'time':
+                    print(datetime.datetime.now().strftime("%Y-$m-$d $H:$M:$S"))
+                    continue
+                if lower.startswith('rand'):
+                    print(random.randint(1, 100))
                     continue
                 if lower.startswith('del '):
                     self.delete_var(line[4:].strip())
@@ -117,98 +130,11 @@ class Aether:
         else:
             print(f"Error: '{name}' not found.")
 
-    def print_history(self):
-        for i, cmd in enumerate(self.history, 1):
-            print(f"{i:3}: {cmd}")
-
-    def safe_eval(self, expr):
-        node = ast.parse(expr, mode='eval')
-        return self._eval_node(node.body)
-
-    def _eval_node(self, node):
-        if isinstance(node, ast.Constant):
-            return node.value
-        if isinstance(node, ast.Num):
-            return node.n
-        if isinstance(node, ast.Str):
-            return node.s
-
-        if isinstance(node, ast.List):
-            return [self._eval_node(elt) for elt in node.elts]
-        if isinstance(node, ast.Tuple):
-            return tuple(self._eval_node(elt) for elt in node.elts)
-        if isinstance(node, ast.Dict):
-            return {self._eval_node(k): self._eval_node(v) for k, v in zip(node.keys, node.values)}
-
-        if isinstance(node, ast.Name):
-            if node.id in self.variables:
-                return self.variables[node.id]
-            if node.id in ("True", "False", "None"):
-                return {"True": True, "False": False, "None": None}[node.id]
-            raise NameError(f"Unknown variable '{node.id}'")
-
-        # Handle function calls safely
-        if isinstance(node, ast.Call):
-            if isinstance(node.func, ast.Name):
-                func_name = node.func.id
-                if func_name in self.safe_functions:
-                    args = [self._eval_node(arg) for arg in node.args]
-                    return self.safe_functions[func_name](*args)
-                raise TypeError(f"Function '{func_name}' is not allowed.")
-            raise TypeError("Complex function calls are not allowed.")
-
-        if isinstance(node, ast.BinOp):
-            left = self._eval_node(node.left)
-            right = self._eval_node(node.right)
-            op = node.op
-            if isinstance(op, ast.Add): return left + right
-            if isinstance(op, ast.Sub): return left - right
-            if isinstance(op, ast.Mult): return left * right
-            if isinstance(op, ast.Div): return left / right
-            if isinstance(op, ast.FloorDiv): return left // right
-            if isinstance(op, ast.Mod): return left % right
-            if isinstance(op, ast.Pow): return left ** right
-            raise TypeError("Unsupported operator")
-
-        if isinstance(node, ast.Compare):
-            left = self._eval_node(node.left)
-            for op, comparator in zip(node.ops, node.comparators):
-                right = self._eval_node(comparator)
-                if isinstance(op, ast.Eq) and not (left == right): return False
-                if isinstance(op, ast.NotEq) and not (left != right): return False
-                if isinstance(op, ast.Lt) and not (left < right): return False
-                if isinstance(op, ast.LtE) and not (left <= right): return False
-                if isinstance(op, ast.Gt) and not (left > right): return False
-                if isinstance(op, ast.GtE) and not (left >= right): return False
-                left = right
-            return True
-
-        raise TypeError(f"Unsupported expression.")
-
-    def evaluate(self, line):
-        if ":=" in line:
-            parts = line.split(":=", 1)
-            name = parts[0].strip()
-            val = self.safe_eval(parts[1].strip())
-            self.variables[name] = val
-            self.types[name] = type(val).__name__
-            print(f"Initialized {name} = {val}")
-            return
-
-        if "=" in line and "==" not in line:
-            parts = line.split("=", 1)
-            name = parts[0].strip()
-            val = self.safe_eval(parts[1].strip())
-            self.variables[name] = val
-            self.types[name] = type(val).__name__
-            print(f"Updated {name} = {val}")
-            return
-
-        try:
-            result = self.safe_eval(line)
-            print(result)
-        except Exception as e:
-            print(f"Logic Error: {e}")
+    try:
+        result = self.evaluator.safe_eval(line)
+        print(result)
+    except Exception as e:
+        print(f"Logic Error: {e}")
 
 if __name__ == "__main__":
     Aether().run()
