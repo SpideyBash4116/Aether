@@ -1,12 +1,25 @@
 import ast
 import json
 import os
+import math
 
 class Aether:
     def __init__(self):
         self.variables = {}
         self.types = {}
         self.history = []
+        # Safe functions allowed in expressions
+        self.safe_functions = {
+            'sqrt': math.sqrt,
+            'abs': abs,
+            'round': round,
+            'max': max,
+            'min': min,
+            'sin': math.sin,
+            'cos': math.cos,
+            'floor': math.floor,
+            'ceil': math.ceil
+        }
 
     def clear_screen(self):
         os.system('cls' if os.name == 'nt' else 'clear')
@@ -22,13 +35,9 @@ class Aether:
         print(f"{'save <file>':<14} | Save memory to JSON")
         print(f"{'load <file>':<14} | Load memory from JSON")
         print(f"{'history':<14} | Show command history")
-        print(f"{'echo text <text>':<14} | Print raw text to console")
-        print(f"{'echo var <name>':<14} | Print variable value to console")
         print(f"{'exit':<14} | Quit Aether")
         print("-" * 50)
-        print("Syntax: x := 10 + 5 (Declare)")
-        print("        x = x * 2    (Update)")
-        print("        del x        (Delete variable)")
+        print("Syntax: x := sqrt(16) + 5")
         print("-" * 50 + "\n")
 
     def list_vars(self):
@@ -38,15 +47,12 @@ class Aether:
         print(f"\n{'NAME':<10} | {'TYPE':<8} | {'VALUE'}")
         print("-" * 40)
         for name, val in self.variables.items():
-            print(
-                f"{name:<10} | "
-                f"{self.types.get(name, type(val).__name__):<8} | {val}"
-            )
+            print(f"{name:<10} | {self.types.get(name, type(val).__name__):<8} | {val}")
         print()
 
     def run(self):
         self.clear_screen()
-        print("🌌 Aether v0.1.3-alpha | PyGo Hybrid (safe-eval + persistence)")
+        print("🌌 Aether v0.2.0 | PyGo Hybrid with Functions")
         print("Type 'help' to begin.")
 
         while True:
@@ -68,54 +74,22 @@ class Aether:
                     self.list_vars()
                     continue
                 if lower.startswith('del '):
-                    _, name = line.split(None, 1)
-                    self.delete_var(name.strip())
+                    self.delete_var(line[4:].strip())
                     continue
                 if lower.startswith('save '):
-                    _, fname = line.split(None, 1)
-                    self.save_vars(fname.strip())
+                    self.save_vars(line[5:].strip())
                     continue
                 if lower.startswith('load '):
-                    _, fname = line.split(None, 1)
-                    self.load_vars(fname.strip())
+                    self.load_vars(line[5:].strip())
                     continue
                 if lower == 'history':
                     self.print_history()
-                    continue
-
-                # Echo variants
-                if lower.startswith('echo text'):
-                    # preserve original casing and spacing of text
-                    if lower == 'echo text':
-                        text = ''
-                    else:
-                        text = line[len('echo text '):]
-                    self.echo_text(text)
-                    continue
-
-                if lower.startswith('echo var'):
-                    parts = line.split(None, 2)
-                    if len(parts) < 3 or not parts[2].strip():
-                        print("Usage: echo var <name>")
-                    else:
-                        name = parts[2].strip()
-                        self.echo_var(name)
-                    continue
-
-                # Backwards-compat: single-word echo prints raw following text
-                if lower.startswith('echo '):
-                    _, text = line.split(None, 1)
-                    self.echo_text(text)
-                    continue
-                if lower == 'echo':
-                    self.echo_text('')
                     continue
 
                 self.evaluate(line)
             except Exception as e:
                 print(f"Error: {e}")
 
-    # Persistence helpers
     def save_vars(self, filename):
         try:
             with open(filename, 'w', encoding='utf-8') as f:
@@ -147,47 +121,25 @@ class Aether:
         for i, cmd in enumerate(self.history, 1):
             print(f"{i:3}: {cmd}")
 
-    # Console output commands
-    def echo_text(self, text):
-        """Print raw text to the console. Usage: echo text Hello world"""
-        print(text)
-
-    def echo_var(self, name):
-        """Print the value of a stored variable. Usage: echo var myVar"""
-        if name in self.variables:
-            val = self.variables[name]
-            print(val)
-        else:
-            print(f"Error: variable '{name}' not found.")
-
-    # Safe evaluator using AST
     def safe_eval(self, expr):
         node = ast.parse(expr, mode='eval')
         return self._eval_node(node.body)
 
     def _eval_node(self, node):
-        # Literals
         if isinstance(node, ast.Constant):
             return node.value
-        # For older Python versions
         if isinstance(node, ast.Num):
             return node.n
         if isinstance(node, ast.Str):
             return node.s
-        if isinstance(node, ast.NameConstant):
-            return node.value
 
         if isinstance(node, ast.List):
             return [self._eval_node(elt) for elt in node.elts]
         if isinstance(node, ast.Tuple):
             return tuple(self._eval_node(elt) for elt in node.elts)
         if isinstance(node, ast.Dict):
-            return {
-                self._eval_node(k): self._eval_node(v)
-                for k, v in zip(node.keys, node.values)
-            }
+            return {self._eval_node(k): self._eval_node(v) for k, v in zip(node.keys, node.values)}
 
-        # Names
         if isinstance(node, ast.Name):
             if node.id in self.variables:
                 return self.variables[node.id]
@@ -195,130 +147,63 @@ class Aether:
                 return {"True": True, "False": False, "None": None}[node.id]
             raise NameError(f"Unknown variable '{node.id}'")
 
-        # Binary operations
+        # Handle function calls safely
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name):
+                func_name = node.func.id
+                if func_name in self.safe_functions:
+                    args = [self._eval_node(arg) for arg in node.args]
+                    return self.safe_functions[func_name](*args)
+                raise TypeError(f"Function '{func_name}' is not allowed.")
+            raise TypeError("Complex function calls are not allowed.")
+
         if isinstance(node, ast.BinOp):
             left = self._eval_node(node.left)
             right = self._eval_node(node.right)
             op = node.op
-            if isinstance(op, ast.Add):
-                return left + right
-            if isinstance(op, ast.Sub):
-                return left - right
-            if isinstance(op, ast.Mult):
-                return left * right
-            if isinstance(op, ast.Div):
-                return left / right
-            if isinstance(op, ast.FloorDiv):
-                return left // right
-            if isinstance(op, ast.Mod):
-                return left % right
-            if isinstance(op, ast.Pow):
-                return left ** right
-            raise TypeError(f"Unsupported binary operator {op}")
+            if isinstance(op, ast.Add): return left + right
+            if isinstance(op, ast.Sub): return left - right
+            if isinstance(op, ast.Mult): return left * right
+            if isinstance(op, ast.Div): return left / right
+            if isinstance(op, ast.FloorDiv): return left // right
+            if isinstance(op, ast.Mod): return left % right
+            if isinstance(op, ast.Pow): return left ** right
+            raise TypeError("Unsupported operator")
 
-        # Unary operations
-        if isinstance(node, ast.UnaryOp):
-            operand = self._eval_node(node.operand)
-            if isinstance(node.op, ast.UAdd):
-                return +operand
-            if isinstance(node.op, ast.USub):
-                return -operand
-            if isinstance(node.op, ast.Not):
-                return not operand
-            raise TypeError("Unsupported unary operator")
-
-        # Comparisons
         if isinstance(node, ast.Compare):
             left = self._eval_node(node.left)
             for op, comparator in zip(node.ops, node.comparators):
                 right = self._eval_node(comparator)
-                if isinstance(op, ast.Eq):
-                    ok = left == right
-                elif isinstance(op, ast.NotEq):
-                    ok = left != right
-                elif isinstance(op, ast.Lt):
-                    ok = left < right
-                elif isinstance(op, ast.LtE):
-                    ok = left <= right
-                elif isinstance(op, ast.Gt):
-                    ok = left > right
-                elif isinstance(op, ast.GtE):
-                    ok = left >= right
-                else:
-                    raise TypeError("Unsupported comparison")
-                if not ok:
-                    return False
+                if isinstance(op, ast.Eq) and not (left == right): return False
+                if isinstance(op, ast.NotEq) and not (left != right): return False
+                if isinstance(op, ast.Lt) and not (left < right): return False
+                if isinstance(op, ast.LtE) and not (left <= right): return False
+                if isinstance(op, ast.Gt) and not (left > right): return False
+                if isinstance(op, ast.GtE) and not (left >= right): return False
                 left = right
             return True
 
-        # Boolean ops
-        if isinstance(node, ast.BoolOp):
-            if isinstance(node.op, ast.And):
-                for val in node.values:
-                    if not self._eval_node(val):
-                        return False
-                return True
-            if isinstance(node.op, ast.Or):
-                for val in node.values:
-                    if self._eval_node(val):
-                        return True
-                return False
-
-        # Subscript (indexing)
-        if isinstance(node, ast.Subscript):
-            value = self._eval_node(node.value)
-            slice_node = node.slice
-            # Handle different AST slice representations across Python versions
-            if isinstance(slice_node, ast.Index):
-                idx = self._eval_node(slice_node.value)
-            else:
-                # For ast.Constant or direct nodes
-                try:
-                    idx = self._eval_node(slice_node)
-                except Exception:
-                    idx = (
-                        self._eval_node(slice_node.value)
-                        if hasattr(slice_node, 'value')
-                        else None
-                    )
-            return value[idx]
-
-        # Disallow calls, attributes, and other exec-capable nodes
-        if isinstance(
-            node, (ast.Call, ast.Attribute, ast.Lambda, ast.FunctionDef, ast.ClassDef)
-        ):
-            raise TypeError("Function calls, attribute access and definitions are not allowed")
-
-        raise TypeError(f"Unsupported expression: {ast.dump(node)}")
+        raise TypeError(f"Unsupported expression.")
 
     def evaluate(self, line):
-        # Declaration
         if ":=" in line:
             parts = line.split(":=", 1)
             name = parts[0].strip()
-            if name in self.variables:
-                print(f"Error: '{name}' already exists. Use '=' to update.")
-                return
             val = self.safe_eval(parts[1].strip())
             self.variables[name] = val
             self.types[name] = type(val).__name__
-            print(f"Initialized {name}")
+            print(f"Initialized {name} = {val}")
             return
 
-        # Update (single '=' but not '==')
         if "=" in line and "==" not in line:
             parts = line.split("=", 1)
             name = parts[0].strip()
-            if name not in self.variables:
-                print(f"Error: '{name}' not found. Use ':=' to declare.")
-                return
             val = self.safe_eval(parts[1].strip())
             self.variables[name] = val
             self.types[name] = type(val).__name__
-            print(f"Updated {name}")
+            print(f"Updated {name} = {val}")
             return
 
-        # Expression / comparison / raw math
         try:
             result = self.safe_eval(line)
             print(result)
